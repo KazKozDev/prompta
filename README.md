@@ -98,10 +98,7 @@ Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md) and the [good first issues]
 
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/wordmark-dark.svg">
-  <img src="docs/assets/wordmark-light.svg" width="260" alt="Prompta">
-</picture>
+<img src="docs/assets/wordmark.svg" width="260" alt="Prompta">
 
 <br><br>
 
