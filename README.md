@@ -85,13 +85,6 @@ The desktop app's **Skill** tab turns the same kind of rough request, plus any p
 
 Details are in the [architecture notes](docs/architecture/README.md).
 
-## Limitations
-
-- The desktop app is macOS only. The standalone build is for Apple Silicon and is not notarized.
-- The CLI cannot write a prompt for a specific target model yet. The desktop app and MCP server can.
-- One request runs at a time, taking tens of seconds to about a minute depending on the model.
-- The official guides are saved copies and can fall behind. A weekly job reports changes in the Claude, ChatGPT, Gemini and Grok guides but does not update them. The job does not check Hermes or open-weight guides.
-
 ## Development
 
 ```bash
@@ -105,9 +98,12 @@ Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md) and the [good first issues]
 
 <div align="center">
 
-<img src="docs/assets/app-window-shimmer.png" width="100%" alt="Prompta desktop app: the request form on the left and an empty result area with the Prompta name on the right">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/wordmark-dark.svg">
+  <img src="docs/assets/wordmark-light.svg" width="260" alt="Prompta">
+</picture>
 
-<br>
+<br><br>
 
 ![macOS](https://img.shields.io/badge/macOS-333?style=flat-square&logo=apple&logoColor=fff)
 ![Linux](https://img.shields.io/badge/Linux-333?style=flat-square&logo=linux&logoColor=fff)
