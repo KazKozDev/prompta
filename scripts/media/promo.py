@@ -1,395 +1,324 @@
-"""Render the silent 27-second Prompta spot on macOS with Pillow, NumPy and FFmpeg.
-Run python scripts/media/promo.py [output.mp4] or --preview for a contact sheet.
+"""Render Prompta's review spot on macOS with Pillow and FFmpeg.
+
+Run python3 scripts/media/promo.py for the README GIF and silent MP4,
+pass a destination .mp4 for video only, or --preview for a contact sheet.
 """
 
 from functools import lru_cache
 from pathlib import Path
+import math
+import random
 import subprocess
 import sys
 
-import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-BASE = Path(__file__).resolve().parent
-W, H = 1920, 1080
-GOLD = '#ffcb28'
-WHITE = '#fffaf0'
-BLACK = '#191813'
-ICON = Image.open(BASE.parents[1] / 'apps/desktop/assets/images/icon.png').convert('RGBA')
+ROOT = Path(__file__).resolve().parents[2]
+ASSETS = ROOT / 'docs/assets'
+W, H, FPS, LENGTH = 1920, 1080, 60, 25
+INK, CREAM, GOLD, PAPER = '#191917', '#f4f0e5', '#ffca28', '#fffdf6'
+ICON = Image.open(ROOT / 'apps/desktop/assets/images/icon.png').convert('RGBA')
+ICON = ICON.crop(ICON.getbbox())
+WINDOW = Image.open(ASSETS / 'app-window.png').convert('RGBA')
 
 
-def smooth(t):
+def ease(t):
     t = min(1, max(0, t))
-    return t * t * t * (10 + t * (-15 + 6 * t))
+    return t**3 * (10 + t * (-15 + 6 * t))
 
 
-def mix(x, y, r):
-    return x + (y - x) * r
+@lru_cache(None)
+def font(size, style):
+    if style == 'mono':
+        return ImageFont.truetype('/System/Library/Fonts/Menlo.ttc', size)
+    return ImageFont.truetype('/System/Library/Fonts/HelveticaNeue.ttc', size, index=style)
 
 
-@lru_cache(120)
-def font(size, weight):
-    return ImageFont.truetype('/System/Library/Fonts/HelveticaNeue.ttc', size, index=weight)
+def label(im, x, y, value, size, color=INK, style=1, anchor='lm'):
+    ImageDraw.Draw(im).text((round(x), round(y)), value, color, font=font(size, style), anchor=anchor)
 
 
-def text(im, x, y, s, size, col=WHITE, weight=1):
-    f = font(size, weight)
-    a, b, c, d = f.getbbox(s)
-    ImageDraw.Draw(im).text((round(x - (c + a) / 2), round(y - (d + b) / 2)), s, col, font=f)
-
-
-def center(im, item, x, y, scale=1, angle=0):
-    if scale < 0.005:
-        return
-    if scale != 1:
-        item = item.resize(
-            (max(1, round(item.width * scale)), max(1, round(item.height * scale))), Image.Resampling.BICUBIC
-        )
-    if angle:
-        item = item.rotate(angle, Image.Resampling.BICUBIC, expand=True)
+def place(im, item, x, y):
     im.paste(item, (round(x - item.width / 2), round(y - item.height / 2)), item)
 
 
-def fade(layer, amt):
-    if amt >= 1:
-        return layer
-    layer = layer.copy()
-    layer.putalpha(layer.getchannel('A').point(lambda i: int(i * max(0, amt))))
+def lifted(item, angle=0):
+    if angle:
+        item = item.rotate(angle, Image.Resampling.BICUBIC, expand=True)
+    mask = Image.new('L', (item.width + 180, item.height + 180))
+    mask.paste(item.getchannel('A'), (90, 114))
+    layer = Image.new('RGBA', mask.size)
+    layer.putalpha(mask.filter(ImageFilter.GaussianBlur(24)).point(lambda a: a * 0.23))
+    layer.alpha_composite(item, (90, 90))
     return layer
 
 
-def gradient(w, h, cols):
-    stops = np.linspace(0, h - 1, len(cols))
-    arr = np.array([np.interp(np.arange(h), stops, chan) for chan in zip(*cols)]).T.astype('uint8')
-    return Image.fromarray(arr[:, None, :]).resize((w, h))
-
-
-def panel(w, h, r, cols, edge=None, line=2):
-    shape = Image.new('L', (w, h))
-    ImageDraw.Draw(shape).rounded_rectangle((0, 0, w - 1, h - 1), r, 255)
-    p = gradient(w, h, cols)
-    p.putalpha(shape)
-    if edge:
-        ImageDraw.Draw(p).rounded_rectangle((0, 0, w - 1, h - 1), r, outline=edge, width=line)
-    return p
-
-
-def shadow(item, rad=24, strength=0.65, dy=25):
-    pad = rad * 3 + dy
-    a = Image.new('L', (item.width + 2 * pad, item.height + 2 * pad))
-    a.paste(item.getchannel('A'), (pad, pad + dy))
-    layer = Image.new('RGBA', a.size)
-    layer.putalpha(a.filter(ImageFilter.GaussianBlur(rad)).point(lambda i: i * strength))
-    layer.alpha_composite(item, (pad, pad))
+@lru_cache(None)
+def brand(dark=False):
+    layer = Image.new('RGBA', (350, 98))
+    place(layer, ICON.resize((82, 82), Image.Resampling.LANCZOS), 46, 49)
+    label(layer, 111, 47, 'Prompta', 54, PAPER if dark else INK)
     return layer
 
 
-@lru_cache(3)
-def backdrop():
-    yy, xx = np.mgrid[-1:1:1080j, -1:1:1920j].astype(np.float32)
-    halo = np.exp(-2.2 * (xx * xx + (0.75 * yy - 0.20) ** 2))
-    floor = np.exp(-2 * xx**2 - 16 * (yy - 0.72) ** 2)
-    a = [9, 9, 10] + halo[..., None] * [25, 23, 20] + floor[..., None] * [22, 14, 2]
-    noise = np.random.default_rng(42).normal(0, 1.35, xx.shape)
-    return Image.fromarray(np.clip(a + noise[..., None], 0, 255).astype('uint8'))
-
-
-FPS = 60
-MODEL_DURATION = 5
-CTA_DURATION = 4
-SECONDS = 18 + MODEL_DURATION + CTA_DURATION
-REQUEST = ('ugh all these reviews and people keep leaving', 'why though? what do we fix first')
-METHODS = ('Step-back', 'System', 'Role', 'Contextual', 'Rephrase')
-HEADLINES = (
-    ('Not sure how to phrase', 'your AI prompt?', 126),
-    ('Just tell Prompta', 'what’s on your mind', 122),
-    ('One rough idea', 'Up to 5 ready-to-use prompts', 100),
-    ('Prompta automatically chooses', 'from 90 research-based techniques', 92),
-)
+def barcode(draw, x, y, width, height):
+    rng = random.Random(12)
+    end = x + width
+    while x < end:
+        w = rng.choice((2, 3, 5, 8))
+        draw.rectangle((x, y, x + w, y + height), INK)
+        x += w + rng.choice((4, 6, 9))
 
 
 @lru_cache(None)
-def headline(i):
-    first, second, sz = HEADLINES[i]
-    p = Image.new('RGBA', (W, 340))
-    text(p, 960, 93, first, sz)
-    text(p, 960, sz + 117, second, sz, GOLD)
-    return p
+def review(i):
+    card = Image.new('RGBA', (738, 256))
+    d = ImageDraw.Draw(card)
+    d.rounded_rectangle((0, 0, 737, 255), 20, GOLD if i == 1 else PAPER)
+    for x in range(32, 707, 17):
+        d.line((x, 97, x + 8, 97), '#a29a80', 2)
+    label(card, 42, 50, f'REVIEW  /  0{i + 1}', 28, INK, 'mono')
+    barcode(d, 537, 30, 152, 40)
+    quote = ('“Too expensive.”', '“It keeps crashing.”', '“The price doubled.”')[i]
+    label(card, 40, 167, quote, 65)
+    return lifted(card, (-7, 4, -4)[i])
 
 
-def line_header(im, i, t, start, end):
-    k = smooth((t - start) / 0.40)
-    v = smooth((t - end + 0.4) / 0.40)
-    if k > 0 and v < 1:
-        center(im, fade(headline(i), k * (1 - v)), 960, (300 if i < 2 else 215) + 28 * (1 - k - v))
-
-
-@lru_cache(1)
-def field():
-    return shadow(panel(1580, 334, 62, [(52, 51, 49), (28, 28, 28)], '#827453', 3))
-
-
-@lru_cache(1)
-def typed():
-    layer = Image.new('RGBA', (1580, 334))
-    d = ImageDraw.Draw(layer)
-    f = font(62, 0)
-    stops = []
-    for row, line in enumerate(REQUEST):
-        y = 117 + row * 97
-        d.text((76, y), line, WHITE, font=f, anchor='lm')
-        stops.append([76 + round(f.getlength(line[:n])) for n in range(len(line) + 1)])
-    return layer, stops
-
-
-def idea(im, t):
-    # The same input field stays on screen as the question becomes a real request.
-    x, y = 960, 703
-    layer = field()
-    center(im, layer, x, y)
-    # A quiet highlight outlines the field before it becomes the first card.
-    strength = smooth((t - 7.15) / 1.05)
-    if strength:
-        rim = Image.new('RGBA', (1580, 334))
-        ImageDraw.Draw(rim).rounded_rectangle((0, 0, 1579, 333), 62, outline=GOLD, width=3)
-        center(im, fade(rim, strength), x, y)
-    ink, stops = typed()
-    cursor = Image.new('RGBA', ink.size)
-    row = int(t >= 5.34)
-    if row:
-        progress = np.interp(t, [5.34, 5.73, 5.92, 6.52], [0, 0.32, 0.32, 1])
-    else:
-        progress = np.interp(t, [3.46, 3.65, 3.8, 4.44, 4.53, 5.18], [0, 0.09, 0.09, 0.46, 0.46, 1])
-    count = round(len(REQUEST[row]) * min(1, max(0, progress)))
-    pos = stops[row][count]
-    if row:
-        cursor.paste(ink.crop((0, 0, 1580, 167)), (0, 0))
-    cursor.paste(ink.crop((0, 167 * row, pos, 167 * (row + 1))), (0, 167 * row))
-    power = 0.5 + 0.5 * np.cos(2 * np.pi * t / 1.05) if t < 3.46 or t >= 6.52 else 1
-    cy = 117 + 97 * row
-    ImageDraw.Draw(cursor).rounded_rectangle(
-        (pos + 3, cy - 36, pos + 10, cy + 35), 4, (*[255, 203, 40], int(50 + 205 * power))
-    )
-    center(im, fade(cursor, 1 - smooth((t - 7.94) / 0.40)), x, y)
-
-
-@lru_cache(None)
-def prompt(i):
-    primary = i == 2
-    colors = (
-        [(255, 232, 133), (255, 202, 36), (245, 171, 4)]
-        if primary
-        else [(255, 254, 248), (229, 225, 212)]
-        if i in (0, 4)
-        else [(255, 237, 182), (238, 198, 98)]
-    )
-    w = 506 if primary else 378
-    h = 544 if primary else 462
-    p = panel(w, h, 37, colors, '#fff1c0', 3)
-    d = ImageDraw.Draw(p)
-    text(p, w / 2 + (29 if i == 3 else -26 if i == 1 else 0), 80, METHODS[i], 56 if primary else 44, BLACK)
-    d.line((38, 144, w - 38, 144), fill='#a17c2d' if primary else '#bfad82', width=2)
-    if primary:
-        for j, s in enumerate(
-            [
-                'As a retention analyst,',
-                'use these reviews to',
-                'explain why customers',
-                'leave and recommend',
-                'what to fix first',
-            ]
-        ):
-            text(p, w / 2, 205 + 60 * j, s, 40, BLACK, 10)
-    else:
-        for j, fraction in enumerate((0.94, 0.76, 0.88, 0.57, 0.97, 0.72)):
-            yy = 205 + j * 34
-            d.rounded_rectangle(
-                (45, yy, 45 + (w - 90) * fraction, yy + 12), 6, fill='#c0bba9' if i in (0, 4) else '#b49041'
-            )
-    return shadow(p, 19, 0.49, 20)
-
-
-def results(im, t):
-    # The request contracts into the first sheet before all five spread out.
-    k = smooth((t - 8.20) / 0.90)
-    if k < 1:
-        w = round(mix(1580, 506, k))
-        h = round(mix(334, 544, k))
-        a = np.array([[52, 51, 49], [40, 39, 39], [28, 28, 28]])
-        b = np.array([[255, 232, 133], [255, 202, 36], [245, 171, 4]])
-        colors = mix(a, b, k).astype('uint8')
-        edge = tuple(int(c) for c in mix(np.array([255, 203, 40]), np.array([255, 241, 192]), k))
-        center(im, shadow(panel(w, h, round(mix(62, 37, k)), colors, edge, 3)), 960, mix(703, 674, k))
-    spread = smooth((t - 8.93) / 1.25)
-    for i in [0, 4, 1, 3, 2]:
-        a = i - 2
-        k = smooth((t - 8.80) / 0.37) if i == 2 else smooth((t - 9.01) / 0.31)
-        if k <= 0:
-            continue
-        x = 960 + a * (370 if abs(a) == 1 else 347) * spread
-        y = 674 + spread * (18 * a * a)
-        center(im, fade(prompt(i), k), x, y, 1, -a * 6 * spread)
-
-
-MODEL_START = 15.55
-TARGETS = ('ChatGPT', 'Claude', 'Gemini', 'Grok')
+def question(t):
+    im = Image.new('RGB', (W, H), CREAM)
+    place(im, brand(), 280, 125)
+    for i, line in enumerate(('Why do', 'people', 'cancel?')):
+        y = 340 + 201 * i
+        if i == 2:
+            x = 70 + 810 * ease((t - 0.42) / 0.57)
+            ImageDraw.Draw(im).polygon([(70, 706), (x, 680), (x, 850), (70, 866)], GOLD)
+        label(im, 92, y, line, 203)
+    for i, x in enumerate((1390, 1320, 1430)):
+        enter = ease((t - i * 0.17) / 0.72)
+        leave = ease((t - 2.67 - i * 0.09) / 0.56)
+        y = 266 + i * 272 + 12 * math.sin(t * 2.7 + i)
+        place(im, review(i), x + (1 - enter) * 120 - leave * 160, y + 50 * (1 - enter) - leave * 1280)
+    return im
 
 
 @lru_cache(1)
-def model_track():
-    track = panel(1664, 212, 106, [(59, 57, 51), (32, 31, 29)], '#756d59', 3)
-    for i, name in enumerate(TARGETS):
-        text(track, 220 + 408 * i, 106, name, 70, WHITE, 10)
-    return shadow(track, 26, 0.6, 24)
+def desktop():
+    im = Image.new('RGB', (W, H), GOLD)
+    place(im, brand(), 280, 125)
+    label(im, 102, 418, 'In your', 138)
+    label(im, 102, 566, 'own', 138)
+    label(im, 102, 714, 'words.', 138)
+    place(im, lifted(WINDOW), 1260, 540)
+    return im
 
 
-@lru_cache(1)
-def model_slider():
-    return panel(408, 180, 90, [(255, 231, 127), (255, 198, 30), (250, 180, 4)], '#ffe492', 3)
+def request(t):
+    im = desktop().copy()
+    d = ImageDraw.Draw(im)
+    # Coordinates are relative to the 1160 x 847 app screenshot.
+    d.rounded_rectangle((712, 190, 1109, 260), 10, WINDOW.getpixel((60, 150))[:3])
+    lines = ('Read these reviews.', 'Why do people cancel?', 'What should we fix first?')
+    for i, line in enumerate(lines):
+        k = min(1, max(0, (t - 0.15 - i * 0.56) / 0.49))
+        if not k:
+            break
+        value = line[: round(k * len(line))]
+        y = 225 + 42 * i
+        label(im, 723, y, value, 30, INK, 10)
+        if k < 1:
+            x = 725 + font(30, 10).getlength(value)
+            d.line((x, y - 16, x, y + 17), INK, 3)
+    move = ease((t - 1.55) / 0.87)
+    x, y = round(1620 - 633 * move), round(1120 - 231 * move)
+    press = ease((t - 2.43) / 0.12) - ease((t - 2.55) / 0.18)
+    if press:
+        r = 34 * press
+        d.ellipse((x - r, y - r, x + r, y + r), outline=INK, width=4)
+    shape = [(0, 0), (3, 64), (19, 49), (32, 76), (46, 69), (33, 42), (56, 41), (0, 0)]
+    points = [(x + a * (1 - press * 0.22), y + b * (1 - press * 0.22)) for a, b in shape]
+    d.polygon(points, INK)
+    d.line(points, PAPER, 4, joint='curve')
+    return im
+
+
+def receipt(t):
+    paper = Image.new('RGBA', (980, 910), PAPER)
+    d = ImageDraw.Draw(paper)
+    for x in range(0, 980, 28):
+        for y, dy in ((0, 14), (909, -14)):
+            d.polygon([(x, y), (x + 14, y + dy), (x + 28, y)], (0, 0, 0, 0))
+    label(paper, 65, 92, 'PROMPTA  /  01', 32, INK, 'mono')
+    barcode(d, 663, 62, 245, 60)
+    for y in (159, 767):
+        for x in range(64, 915, 22):
+            d.line((x, y, x + 12, y), INK, 3)
+    for i, (action, rest, second) in enumerate(
+        (
+            ('Group', ' these reviews by', 'reason for cancellation.'),
+            ('Count', ' each reason and', 'quote one review per group.'),
+            ('Suggest', ' one fix for each', 'of the top three reasons.'),
+        )
+    ):
+        y = 241 + 190 * i
+        width = font(57, 1).getlength(action)
+        highlight = ease((t - 1.15 - i * 1.85) / 0.46)
+        if highlight:
+            d.rectangle((59, y - 32, 59 + (17 + width) * highlight, y + 37), GOLD)
+        label(paper, 67, y, action, 57)
+        label(paper, 67 + width, y, rest, 57, INK, 0)
+        label(paper, 67, y + 70, second, 57, INK, 0)
+    label(paper, 65, 831, 'INPUT   /   [PASTE REVIEWS HERE]', 32, INK, 'mono')
+    return paper
+
+
+def output(t):
+    im = Image.new('RGB', (W, H), INK)
+    place(im, brand(True), 280, 125)
+    label(im, 97, 377, 'Your', 156, PAPER)
+    label(im, 97, 536, 'prompt,', 156, PAPER)
+    label(im, 97, 693, 'ready to', 156, GOLD)
+    label(im, 97, 850, 'paste.', 156, GOLD)
+    height = round(910 * ease(t / 1.18))
+    if height:
+        place(im, receipt(t).crop((0, 0, 980, height)), 1336, 85 + height / 2)
+    return im
 
 
 @lru_cache(2)
-def guidance(provider):
-    layer = Image.new('RGBA', (W, 150))
-    text(layer, 960, 75, provider + ' official guidelines', 83, GOLD)
-    return layer
-
-
-def model_choice(t):
-    # The highlighted target and the credited provider change together.
-    im = backdrop().copy()
-    text(im, 960, 222, 'Choose your model', 132)
-    center(im, model_track(), 960, 510)
-    k = smooth((t - 1.82) / 1.02)
-    x = 348 + round(408 * k)
-    # Clip the dark lettering to the moving highlight so the labels stay legible.
-    slider = model_slider().copy()
-    mask = slider.getchannel('A')
-    for i, name in enumerate(TARGETS[:2]):
-        text(slider, 204 + 348 + 408 * i - x, 90, name, 70, BLACK, 10)
-    slider.putalpha(mask)
-    center(im, slider, x, 510)
-    text(im, 960, 771, 'Prompta writes your prompt using', 73, WHITE, 10)
-    if t < 2.33:
-        center(im, fade(guidance('OpenAI’s'), 1 - smooth((t - 1.93) / 0.4)), 960, 874)
+def source_card(model):
+    card = Image.new('RGBA', (832, 620))
+    d = ImageDraw.Draw(card)
+    d.rounded_rectangle((0, 0, 831, 619), 26, INK if model else PAPER)
+    color = PAPER if model else INK
+    if model:
+        section, count, title = 'MODEL GUIDANCE', '25', 'models'
+        lines = ('Official guides and model cards', 'from OpenAI, Anthropic,', 'Google and others.')
     else:
-        center(im, fade(guidance('Anthropic’s'), smooth((t - 2.33) / 0.4)), 960, 874)
-    strength = smooth(t / 0.46) * (1 - smooth((t - MODEL_DURATION + 0.46) / 0.46))
-    return Image.blend(backdrop(), im, strength) if strength < 1 else im
+        section, count, title = 'PROMPT RESEARCH', '90', 'catalog entries'
+        lines = ('Explore prompting techniques', 'from academic papers, books', 'and Google’s whitepaper.')
+    label(card, 52, 65, section, 34, color, 'mono')
+    for x in range(52, 776, 22):
+        d.line((x, 124, x + 12, 124), color, 2)
+    if not model:
+        d.rectangle((43, 216, 302, 343), GOLD)
+    label(card, 46, 236, count, 210, GOLD if model else INK)
+    label(card, 325, 293, title, 62, color)
+    for i, line in enumerate(lines):
+        label(card, 52, 412 + 68 * i, line, 49, color, 0)
+    return lifted(card)
+
+
+def sources(t):
+    im = Image.new('RGB', (W, H), CREAM)
+    place(im, brand(), 280, 109)
+    label(im, 98, 256, 'Compare up to 5 prompts', 121)
+    for i in range(2):
+        k = ease((t - 0.22 - i * 0.32) / 0.67)
+        place(im, source_card(i), 520 + 880 * i, 690 + 800 * (1 - k))
+    return im
 
 
 @lru_cache(1)
-def checkmark():
-    p = Image.new('RGBA', (360, 360))
-    d = ImageDraw.Draw(p)
-    d.ellipse((6, 6, 354, 354), BLACK, outline=GOLD, width=14)
-    d.line([(96, 180), (154, 239), (267, 116)], GOLD, 30, joint='curve')
-    return shadow(p.resize((112, 112), Image.Resampling.LANCZOS), 8, 0.35, 6)
+def logo():
+    return lifted(ICON.resize((262, 262), Image.Resampling.LANCZOS))
 
 
-def call_to_action(t):
-    im = backdrop().copy()
-    selected = smooth((t - 0.65) / 1.08)
-    confirmed = smooth((t - 1.42) / 0.46)
-    text(im, 960, 145, 'Pick the prompt that fits your task', 98)
-    payoff = Image.new('RGBA', (W, 175))
-    text(payoff, 960, 87, 'Get better results', 122, GOLD)
-    center(im, fade(payoff, smooth((t - 1.12) / 0.65)), 960, 290 + 16 * (1 - selected))
-    behind = im.copy()
-    for i in [0, 4, 1, 3]:
-        a = i - 2
-        x = 960 + a * (370 if abs(a) == 1 else 347)
-        y = 694 + 18 * a * a + 24 * selected
-        center(behind, prompt(i), x, y, 1, -a * 6)
-    im = Image.blend(behind, im, 0.76 * selected)
-    center(im, prompt(2), 960, 694 - 8 * selected, 1 + 0.10 * selected)
-    if confirmed:
-        center(im, checkmark(), 1218, 421, confirmed)
-    alpha = smooth(t / 0.42) * (1 - smooth((t - CTA_DURATION + 0.48) / 0.48))
-    return Image.blend(backdrop(), im, alpha) if alpha < 1 else im
+def closing(t):
+    im = Image.new('RGB', (W, H), GOLD)
+    k = ease(t / 0.62)
+    place(im, logo(), 485, 420 + (1 - k) * 90)
+    label(im, 669, 404 + (1 - k) * 90, 'Prompta', 208)
+    label(im, 960, 686 + 35 * (1 - k), 'Get Prompta for Mac', 72, INK, 1, 'mm')
+    label(im, 960, 798, 'github.com/KazKozDev/prompta', 43, INK, 'mono', 'mm')
+    return im
 
 
-@lru_cache(1)
-def closing():
-    layer = Image.new('RGBA', (W, H))
-    size = 195
-    left, _, right, _ = font(size, 1).getbbox('Prompta')
-    word_width = right - left
-    icon_width, gap = 215, 54
-    start = (W - icon_width - gap - word_width) / 2
-    icon = ICON.crop(ICON.getchannel('A').getbbox())
-    center(layer, icon, start + icon_width / 2, 464, icon_width / icon.width)
-    text(layer, start + icon_width + gap + word_width / 2, 472, 'Prompta', size)
-    text(layer, 960, 681, 'You think it — we put it into words', 72, GOLD, 10)
-    return layer
+SCENES = ((0, question), (3, request), (6, output), (14, sources), (21, closing))
 
 
 def frame(t):
-    if MODEL_START <= t < MODEL_START + MODEL_DURATION:
-        return model_choice(t - MODEL_START)
-    if t >= MODEL_START + MODEL_DURATION:
-        elapsed = t - MODEL_START - MODEL_DURATION
-        if elapsed < CTA_DURATION:
-            return call_to_action(elapsed)
-        t -= MODEL_DURATION + CTA_DURATION
-    im = backdrop().copy()
-    if t < 8.20:
-        idea(im, t)
-    elif t < 15.58:
-        results(im, t)
-    line_header(im, 0, t, -1, 3.02)
-    line_header(im, 1, t, 3.02, 8.34)
-    line_header(im, 2, t, 8.34, 11.74)
-    line_header(im, 3, t, 11.74, 15.55)
-    if 15.02 < t < 15.58:
-        im = Image.blend(im, backdrop(), smooth((t - 15.02) / 0.56))
-    if t >= 15.55:
-        k = smooth((t - 15.55) / 0.50)
-        center(im, fade(closing(), k), 960, 540 + 20 * (1 - k))
+    i = max(j for j, (start, _) in enumerate(SCENES) if start <= t)
+    start, scene = SCENES[i]
+    elapsed = t - start
+    im = scene(elapsed)
+    if i and elapsed < 0.44:
+        prev, draw = SCENES[i - 1]
+        old = draw(t - prev)
+        if i == 2:
+            # The black stage rises from the bottom as the button is pressed.
+            im.paste(old, (0, -round(H * ease(elapsed / 0.44))))
+        else:
+            im.paste(old, (-round(W * ease(elapsed / 0.44)), 0))
     return im
+
+
+def render(path):
+    args = [
+        'ffmpeg',
+        '-v',
+        'error',
+        '-y',
+        '-f',
+        'rawvideo',
+        '-pix_fmt',
+        'rgb24',
+        '-s',
+        f'{W}x{H}',
+        '-r',
+        str(FPS),
+        '-i',
+        '-',
+        '-an',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'fast',
+        '-crf',
+        '15',
+        '-pix_fmt',
+        'yuv420p',
+        '-movflags',
+        '+faststart',
+        str(path),
+    ]
+    with subprocess.Popen(args, stdin=subprocess.PIPE) as proc:
+        for j in range(FPS * LENGTH):
+            t = j / FPS
+            if j == 0 or not (11.4 < t < 14 or 15.25 < t < 21 or t > 21.65):
+                pixels = frame(t).tobytes()
+            proc.stdin.write(pixels)
+        proc.stdin.close()
+        if proc.wait():
+            raise SystemExit(proc.returncode)
 
 
 if __name__ == '__main__':
     if '--preview' in sys.argv:
-        sheet = Image.new('RGB', (1440, 1080))
-        for i, t in enumerate([0.33, 5.1, 7.7, 9.3, 10.2, 14.9, 16.3, 18.6, 21.1, 22.1, 23.8, 26.9]):
-            sheet.paste(frame(t).resize((480, 270)), (i % 3 * 480, i // 3 * 270))
+        sheet = Image.new('RGB', (1088, 1224))
+        for i, t in enumerate((1.5, 4.95, 5.55, 9, 14.8, 16, 20, 23)):
+            sheet.paste(frame(t).resize((544, 306)), (i % 2 * 544, i // 2 * 306))
         sheet.save('/tmp/promopreview.png')
+    elif len(sys.argv) > 1:
+        render(sys.argv[1])
     else:
-        out = sys.argv[1] if len(sys.argv) > 1 else BASE.parents[1] / 'docs/assets/demo.mp4'
-        cmd = [
-            'ffmpeg',
-            '-loglevel',
-            'error',
-            '-y',
-            '-f',
-            'rawvideo',
-            '-pix_fmt',
-            'rgb24',
-            '-s',
-            f'{W}x{H}',
-            '-r',
-            str(FPS),
-            '-i',
-            '-',
-            '-an',
-            '-t',
-            str(SECONDS),
-            '-c:v',
-            'libx264',
-            '-preset',
-            'fast',
-            '-crf',
-            '15',
-            '-pix_fmt',
-            'yuv420p',
-            '-movflags',
-            '+faststart',
-            str(out),
-        ]
-        with subprocess.Popen(cmd, stdin=subprocess.PIPE) as p:
-            for j in range(SECONDS * FPS):
-                p.stdin.write(frame(j / FPS).tobytes())
-            p.stdin.close()
-            if p.wait():
-                raise SystemExit(p.returncode)
+        render(ASSETS / 'demo.mp4')
+        filters = (
+            'fps=15,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen[p];'
+            '[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle'
+        )
+        subprocess.run(
+            [
+                'ffmpeg',
+                '-v',
+                'error',
+                '-y',
+                '-i',
+                ASSETS / 'demo.mp4',
+                '-filter_complex',
+                filters,
+                '-loop',
+                '0',
+                ASSETS / 'demo.gif',
+            ],
+            check=True,
+        )
