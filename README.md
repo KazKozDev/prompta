@@ -4,7 +4,7 @@ Turn a rough, stream-of-thoughts request into a structured prompt—or a `SKILL.
 
 By default, Prompta picks a technique from a catalog of 90 and explains the choice. If you choose the model the prompt is for, it follows that model's official guide instead and lists the rules it used, with links. It has saved guides for Claude, ChatGPT, Gemini, Grok, Hermes and 20 open-weight models.
 
-![Prompta turns a rough request about customer reviews into up to five prompts and shows how to tailor them to your AI model](docs/assets/demo.gif)
+![Prompta turns a question about cancellations into a prompt that groups reviews, counts reasons and suggests fixes](docs/assets/demo.gif)
 
 macOS app · CLI · MCP server · MIT
 
@@ -105,7 +105,7 @@ Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md) and the [good first issues]
 
 <div align="center">
 
-<p align="left"><img src="docs/assets/app-window.png" width="68%" align="middle" alt="Prompta desktop app: the request form on the left and an empty result area on the right"><img src="docs/assets/spacer.png" width="3.8%" align="middle" alt=""><img src="docs/assets/icon-animation.gif" width="24%" align="middle" alt="Animated Prompta app icon"></p>
+<img src="docs/assets/app-window-shimmer.png" width="100%" alt="Prompta desktop app: the request form on the left and an empty result area with the Prompta name on the right">
 
 <br>
 
