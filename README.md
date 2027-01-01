@@ -108,7 +108,7 @@ Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md) and the [good first issues]
 ![Node](https://img.shields.io/badge/Node-22.18+-333?style=flat-square&logo=node.js&logoColor=fff)
 ![Python](https://img.shields.io/badge/Python-3.12-333?style=flat-square&logo=python&logoColor=fff)
 ![License](https://img.shields.io/badge/License-MIT-333?style=flat-square)
-![Version](https://img.shields.io/badge/Version-0.1.2-333?style=flat-square)
+![Version](https://img.shields.io/badge/Version-0.1.3-333?style=flat-square)
 
 [Issues](https://github.com/KazKozDev/prompta/issues) · [LICENSE](LICENSE) · [Desktop guide](apps/desktop/README.md) · [CLI guide](docs/guides/cli.md) · [MCP guide](apps/mcp/README.md) · [LinkedIn](https://www.linkedin.com/in/kazkozdev/)
 

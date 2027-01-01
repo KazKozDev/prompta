@@ -32,7 +32,7 @@ import type { SkillSurface } from '../../core/skills/skill-rules.ts';
 import type { Catalog, LLM, PipelineResult } from '../../core/shared/types.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
-const SERVER_INFO = { name: 'prompta', version: '0.1.2' };
+const SERVER_INFO = { name: 'prompta', version: '0.1.3' };
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const TARGETS = ['auto', 'claude', 'chatgpt', 'gemini', 'grok', 'hermes'] as const;
 type Target = (typeof TARGETS)[number];
