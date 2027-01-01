@@ -24,31 +24,59 @@ function readEnvLocal(): Record<string, string> {
   );
 }
 
+const usage = 'usage: node apps/cli/cli.ts "stream of thoughts" --provider gemini|openai|ollama|anthropic|xai --model <name> [--budget 3] [--deterministic] [--json] [--execution-profile universal|web|local|agent] [--agent-capabilities web,files,code,integrations] [-h|--help]';
+
+function usageError(message: string): never {
+  console.error(message);
+  process.exit(2);
+}
+
 function parseArgs(argv: string[]) {
   const flags = { budget: null as number | null, deterministic: false, json: false, provider: undefined as Provider | undefined, model: undefined as string | undefined };
   let executionProfile = 'universal';
   let agentCapabilities: string[] = [];
   const words: string[] = [];
-  for (let i = 0; i < argv.length; i += 1) {
-    const a = argv[i];
-    if (a === '--budget') flags.budget = Number(argv[++i]);
-    else if (a === '--deterministic') flags.deterministic = true;
+  let i = 0;
+  const takeValue = () => {
+    const value = argv[i];
+    if (value === undefined || value.startsWith('--') || value === '-h') return undefined;
+    i += 1;
+    return value;
+  };
+  while (i < argv.length) {
+    const a = argv[i++];
+    if (a === '--help' || a === '-h') return { help: true } as const;
+    if (a === '--') {
+      words.push(...argv.slice(i));
+      break;
+    }
+    if (a === '--budget') {
+      const value = takeValue();
+      const budget = Number(value);
+      if (!value || !/^\d+$/.test(value) || !Number.isSafeInteger(budget) || budget < 1) {
+        usageError('--budget must be a positive integer');
+      }
+      flags.budget = budget;
+    } else if (a === '--deterministic') flags.deterministic = true;
     else if (a === '--json') flags.json = true;
-    else if (a === '--provider') flags.provider = argv[++i] as Provider;
-    else if (a === '--model') flags.model = argv[++i];
-    else if (a === '--execution-profile') executionProfile = argv[++i] ?? '';
-    else if (a === '--agent-capabilities') agentCapabilities = (argv[++i] ?? '').split(',');
+    else if (a === '--provider') flags.provider = takeValue() as Provider | undefined;
+    else if (a === '--model') flags.model = takeValue();
+    else if (a === '--execution-profile') executionProfile = takeValue() ?? '';
+    else if (a === '--agent-capabilities') agentCapabilities = (takeValue() ?? '').split(',');
+    else if (a.startsWith('--')) usageError(`unknown flag: ${a}`);
     else words.push(a);
   }
-  return { flags, executionProfile, agentCapabilities, thoughts: words.join(' ').trim() };
+  return { help: false, flags, executionProfile, agentCapabilities, thoughts: words.join(' ').trim() } as const;
 }
 
 async function main() {
-  const { flags, executionProfile, agentCapabilities, thoughts } = parseArgs(process.argv.slice(2));
-  if (!thoughts) {
-    console.error('usage: node apps/cli/cli.ts "stream of thoughts" --provider gemini|openai|ollama|anthropic|xai --model <name> [--budget 3] [--deterministic] [--json] [--execution-profile universal|web|local|agent] [--agent-capabilities web,files,code,integrations]');
-    process.exit(2);
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help) {
+    console.log(usage);
+    return;
   }
+  const { flags, executionProfile, agentCapabilities, thoughts } = args;
+  if (!thoughts) usageError(usage);
 
   const { provider, model } = flags;
   if (!provider || !model) {
