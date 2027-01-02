@@ -97,10 +97,10 @@ Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md) and the [good first issues]
 ---
 
 <div align="center">
-
 <img src="docs/assets/wordmark.svg" width="260" alt="Prompta">
-
-<br><br>
+</div>
+<br>
+<div align="center">
 
 ![macOS](https://img.shields.io/badge/macOS-333?style=flat-square&logo=apple&logoColor=fff)
 ![Linux](https://img.shields.io/badge/Linux-333?style=flat-square&logo=linux&logoColor=fff)
